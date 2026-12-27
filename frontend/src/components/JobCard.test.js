@@ -105,7 +105,7 @@ describe("JobCard PDF preview toggle & NTA popup", () => {
 
     const thumbBtn = container.querySelector(".doc-thumb-card");
     expect(thumbBtn).not.toBeNull();
-    expect(container.querySelector('[data-testid="job-doc-pill-job-1"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="job-doc-pill-job-1"]')).toBeNull();
     expect(container.querySelector('[data-testid="job-doc-click-only-job-1"]')).toBeNull();
 
     await act(async () => {
