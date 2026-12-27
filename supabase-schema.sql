@@ -135,6 +135,9 @@ CREATE POLICY "docs_select_public" ON public.job_documents FOR SELECT USING (tru
 DROP POLICY IF EXISTS "docs_insert_public" ON public.job_documents;
 CREATE POLICY "docs_insert_public" ON public.job_documents FOR INSERT WITH CHECK (true);
 
+DROP POLICY IF EXISTS "docs_update_public" ON public.job_documents;
+CREATE POLICY "docs_update_public" ON public.job_documents FOR UPDATE USING (true);
+
 DROP POLICY IF EXISTS "docs_delete_public" ON public.job_documents;
 CREATE POLICY "docs_delete_public" ON public.job_documents FOR DELETE USING (true);
 

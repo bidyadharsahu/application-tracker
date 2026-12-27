@@ -342,22 +342,6 @@ textarea.ios-input { resize:vertical; min-height:80px; }
   border-radius:99px; margin:10px auto 14px; flex-shrink:0;
 }
 
-/* ── Language toggle ─────────────────────────────── */
-.lang-switch {
-  display:inline-flex; align-items:center; gap:5px;
-  font-family:inherit; font-weight:700; font-size:14px;
-  background:rgba(255,255,255,.56);
-  border:.5px solid rgba(255,255,255,.82);
-  color:var(--l1); border-radius:var(--rp);
-  padding:6px 12px; cursor:pointer;
-  -webkit-tap-highlight-color:transparent;
-  touch-action:manipulation;
-  transition:transform .13s var(--sp), background .12s;
-  -webkit-user-select:none; user-select:none; white-space:nowrap;
-}
-.lang-switch:active { transform:scale(.84); }
-.lang-switching { animation:langPop .34s var(--sp) both; }
-
 /* ── Skeleton ────────────────────────────────────── */
 .ios-skel {
   background:linear-gradient(90deg,var(--f3) 25%,var(--f4) 50%,var(--f3) 75%);
@@ -396,7 +380,6 @@ textarea.ios-input { resize:vertical; min-height:80px; }
 @keyframes dotPop    { from{transform:translateX(-50%) scale(0);opacity:0;} to{transform:translateX(-50%) scale(1);opacity:1;} }
 @keyframes pulseRing { 0%{box-shadow:0 0 0 0 rgba(255,59,48,.50);} 100%{box-shadow:0 0 0 11px rgba(255,59,48,0);} }
 @keyframes swipeRight{ to{transform:translateX(120%);opacity:0;} }
-@keyframes langPop   { 0%{transform:scale(1);} 35%{transform:scale(.84) rotate(-3deg);} 65%{transform:scale(1.08) rotate(1deg);} 100%{transform:scale(1) rotate(0);} }
 
 /* animation helpers — will-change active only while animating */
 .a-up  { animation:springUp  .26s var(--sp) both; will-change:transform,opacity; }
@@ -416,11 +399,6 @@ textarea.ios-input { resize:vertical; min-height:80px; }
 }
 .tg-press:active { transform:scale(.92); opacity:.74; }
 .swiping-away { animation:swipeRight .20s var(--sw) both; }
-
-/* ── Odia script ─────────────────────────────────── */
-:lang(or),[data-lang="or"] { line-height:1.65; }
-:lang(or) h1,[data-lang="or"] h1,
-:lang(or) h2,[data-lang="or"] h2 { line-height:1.4; }
 
 /* ── Misc ────────────────────────────────────────── */
 :focus          { outline:none; }

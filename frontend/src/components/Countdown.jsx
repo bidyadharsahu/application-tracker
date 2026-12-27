@@ -4,7 +4,7 @@ import { daysUntil, parseTime } from "../lib/utils-date";
 import { useI18n } from "../lib/i18n";
 
 export default function Countdown({ targetDate, targetTime }) {
-  const { t, lang } = useI18n();
+  const { t } = useI18n();
   const [now, setNow] = useState(new Date());
   useEffect(() => { const tmr = setInterval(() => setNow(new Date()), 60000); return () => clearInterval(tmr); }, []);
   if (!targetDate) return <div data-testid="countdown-empty" style={{ fontSize: 13, color: "var(--label-4)" }}>{t("no_deadline_set")}</div>;
@@ -22,7 +22,7 @@ export default function Countdown({ targetDate, targetTime }) {
   }
   else if (days === 0) {
     if (targetTime) {
-      label = lang === "or" ? `${hoursLeft} ଘଣ୍ଟା ବାକି` : `${hoursLeft} hours remaining`;
+      label = `${hoursLeft} hours remaining`;
     } else {
       label = t("last_day_remaining", { h: hoursLeft });
       label = t("today"); // overriding to strictly "Today" per user request if no time provided

@@ -2,7 +2,12 @@ import React, { useState, useEffect, useRef, useCallback, useMemo } from "react"
 import { X, Save, Loader2, FileUp, Eye, Trash2, RefreshCw } from "lucide-react";
 import { toast } from "sonner";
 import { parseFlexDate, toDisplayDate } from "../lib/utils-date";
-import { listJobDocuments } from "../lib/documents";
+import {
+  getDocBaseType,
+  isDocPreviewEnabled,
+  listJobDocuments,
+  pickFeaturedDocument,
+} from "../lib/documents";
 import PdfThumbnail from "./PdfThumbnail";
 import DocumentPreviewModal from "./DocumentPreviewModal";
 import { useI18n } from "../lib/i18n";
@@ -30,12 +35,14 @@ export default function JobFormModal({ open, onClose, onSave, initial, prefill, 
   const [pendingNotificationFile, setPendingNotificationFile] = useState(null);
   const [pendingExtraDocs, setPendingExtraDocs] = useState([]);
   const [docsToDelete, setDocsToDelete] = useState([]);
+  const [showPdfPreview, setShowPdfPreview] = useState(true);
   const [dragOver, setDragOver] = useState(false);
   const [previewDoc, setPreviewDoc] = useState(null);
   const panelRef = useRef(null);
   const notifInputRef = useRef(null);
   const existingDocsRef = useRef(existingDocs);
   existingDocsRef.current = existingDocs;
+  const previewTouchedRef = useRef(false);
 
   useEffect(() => {
     if (!open) return;
@@ -53,16 +60,27 @@ export default function JobFormModal({ open, onClose, onSave, initial, prefill, 
       notes:        p.notes        || b.notes        || "",
     });
 
+    const initialDocs = existingDocsRef.current || [];
+    const initialFeatured = pickFeaturedDocument(initialDocs);
+    previewTouchedRef.current = false;
+    setShowPdfPreview(initialFeatured ? isDocPreviewEnabled(initialFeatured) : true);
+
     setPendingNotificationFile(null);
     setPendingExtraDocs([]);
     setDocsToDelete([]);
     setDragOver(false);
     setPreviewDoc(null);
-    setPersistedDocs(existingDocsRef.current || []);
+    setPersistedDocs(initialDocs);
 
     if (initial?.id) {
       listJobDocuments(initial.id)
-        .then((rows) => setPersistedDocs(rows))
+        .then((rows) => {
+          setPersistedDocs(rows);
+          if (!previewTouchedRef.current) {
+            const featured = pickFeaturedDocument(rows);
+            setShowPdfPreview(featured ? isDocPreviewEnabled(featured) : true);
+          }
+        })
         .catch(() => {});
     }
 
@@ -82,12 +100,12 @@ export default function JobFormModal({ open, onClose, onSave, initial, prefill, 
   );
 
   const activeNotificationDoc = useMemo(
-    () => visiblePersistedDocs.find((d) => d.document_type === "notification") || null,
+    () => visiblePersistedDocs.find((d) => getDocBaseType(d.document_type) === "notification") || null,
     [visiblePersistedDocs]
   );
 
   const otherPersistedDocs = useMemo(
-    () => visiblePersistedDocs.filter((d) => d.document_type !== "notification"),
+    () => visiblePersistedDocs.filter((d) => getDocBaseType(d.document_type) !== "notification"),
     [visiblePersistedDocs]
   );
 
@@ -176,6 +194,8 @@ export default function JobFormModal({ open, onClose, onSave, initial, prefill, 
           pendingNotificationFile,
           pendingExtraDocs,
           docsToDelete,
+          remainingPersistedDocs: visiblePersistedDocs,
+          showPdfPreview,
         }
       );
     } finally { setSaving(false); }
@@ -440,6 +460,47 @@ export default function JobFormModal({ open, onClose, onSave, initial, prefill, 
                 </div>
               )}
 
+              {/* Card PDF Preview Checkbox Toggle */}
+              <label
+                data-testid="job-form-preview-toggle"
+                style={{
+                  display: "flex",
+                  alignItems: "flex-start",
+                  gap: 10,
+                  marginTop: 10,
+                  padding: "10px 12px",
+                  borderRadius: 12,
+                  background: "rgba(255, 255, 255, 0.66)",
+                  border: ".5px solid rgba(255, 255, 255, 0.85)",
+                  cursor: "pointer",
+                }}
+              >
+                <input
+                  type="checkbox"
+                  checked={showPdfPreview}
+                  onChange={(e) => {
+                    previewTouchedRef.current = true;
+                    setShowPdfPreview(e.target.checked);
+                  }}
+                  style={{
+                    width: 18,
+                    height: 18,
+                    marginTop: 2,
+                    accentColor: "var(--blue)",
+                    cursor: "pointer",
+                    flexShrink: 0,
+                  }}
+                />
+                <div style={{ flex: 1, minWidth: 0 }}>
+                  <div style={{ fontSize: 15, fontWeight: 700, color: "var(--l1)" }}>
+                    {t("show_card_preview")}
+                  </div>
+                  <div style={{ fontSize: 13, color: "var(--l3)", marginTop: 1 }}>
+                    {showPdfPreview ? t("show_card_preview_on") : t("show_card_preview_off")}
+                  </div>
+                </div>
+              </label>
+
               {/* Optional additional documents (Admit Card / Result / Other) */}
               <div style={{ marginTop: 9 }}>
                 <div className="scroll-x" style={{ gap: 6 }}>
@@ -469,29 +530,32 @@ export default function JobFormModal({ open, onClose, onSave, initial, prefill, 
 
                 {(otherPersistedDocs.length > 0 || pendingExtraDocs.length > 0) && (
                   <div style={{ display: "flex", flexDirection: "column", gap: 6, marginTop: 8 }}>
-                    {otherPersistedDocs.map((doc) => (
-                      <div key={doc.id} className="pdf-staged-card" style={{ padding: "7px 10px" }}>
-                        <button
-                          type="button"
-                          onClick={() => setPreviewDoc(doc)}
-                          style={{
-                            flex: 1, textAlign: "left", background: "none", border: "none",
-                            fontSize: 14, fontWeight: 600, color: "var(--blue)", cursor: "pointer",
-                            overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", padding: 0,
-                          }}
-                        >
-                          {t("doc_" + doc.document_type)} — {doc.file_name}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setDocsToDelete((prev) => [...prev, doc])}
-                          style={{ background: "none", border: "none", color: "var(--red)", cursor: "pointer", padding: 4, display: "flex" }}
-                          aria-label={t("remove_file")}
-                        >
-                          <Trash2 size={14} />
-                        </button>
-                      </div>
-                    ))}
+                    {otherPersistedDocs.map((doc) => {
+                      const docLabel = t("doc_" + getDocBaseType(doc.document_type));
+                      return (
+                        <div key={doc.id} className="pdf-staged-card" style={{ padding: "7px 10px" }}>
+                          <button
+                            type="button"
+                            onClick={() => setPreviewDoc(doc)}
+                            style={{
+                              flex: 1, textAlign: "left", background: "none", border: "none",
+                              fontSize: 14, fontWeight: 600, color: "var(--blue)", cursor: "pointer",
+                              overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", padding: 0,
+                            }}
+                          >
+                            {docLabel} — {doc.file_name}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setDocsToDelete((prev) => [...prev, doc])}
+                            style={{ background: "none", border: "none", color: "var(--red)", cursor: "pointer", padding: 4, display: "flex" }}
+                            aria-label={t("remove_file")}
+                          >
+                            <Trash2 size={14} />
+                          </button>
+                        </div>
+                      );
+                    })}
                     {pendingExtraDocs.map((item) => (
                       <div key={item.id} className="pdf-staged-card" style={{ padding: "7px 10px" }}>
                         <button

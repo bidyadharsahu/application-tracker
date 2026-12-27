@@ -10,8 +10,11 @@ import PdfThumbnail from "./PdfThumbnail";
 import DocumentPreviewModal from "./DocumentPreviewModal";
 import {
   deleteJobDocument,
+  getDocBaseType,
+  isDocPreviewEnabled,
   listJobDocuments,
   pickFeaturedDocument,
+  setDocumentsPreviewEnabled,
   uploadJobDocument,
 } from "../lib/documents";
 import { useI18n } from "../lib/i18n";
@@ -26,17 +29,18 @@ export default function JobCard({
   onEdit,
   onDelete,
 }) {
-  const { t, lang } = useI18n();
+  const { t } = useI18n();
   const isApplied = !!job.applied;
   const today     = getLocalToday();
   const isFuture  = job.start_date && job.start_date > today;
   const allBlank  = !job.start_date && !job.exam_date && !job.last_date;
   const isSoon    = isFuture || allBlank;
 
-  const [docsOpen,   setDocsOpen]   = useState(false);
-  const [docs,       setDocs]       = useState(() => externalDocs || []);
-  const [uploading,  setUploading]  = useState(false);
-  const [previewDoc, setPreviewDoc] = useState(null);
+  const [docsOpen,      setDocsOpen]      = useState(false);
+  const [docs,          setDocs]          = useState(() => externalDocs || []);
+  const [uploading,     setUploading]     = useState(false);
+  const [togglingPrev,  setTogglingPrev]  = useState(false);
+  const [previewDoc,    setPreviewDoc]    = useState(null);
 
   const examDays     = job.exam_date ? daysUntil(job.exam_date) : null;
   const deadlineDays = job.last_date ? daysUntil(job.last_date) : null;
@@ -71,10 +75,16 @@ export default function JobCard({
     if (docsOpen && externalDocs === undefined) loadDocs();
   }, [docsOpen, externalDocs, loadDocs]);
 
+  const featuredDoc = useMemo(() => pickFeaturedDocument(docs), [docs]);
+  const previewOnCard = useMemo(
+    () => (featuredDoc ? isDocPreviewEnabled(featuredDoc) : true),
+    [featuredDoc]
+  );
+
   const uploadDoc = async (file, type) => {
     setUploading(true);
     try {
-      await uploadJobDocument(job.id, file, type);
+      await uploadJobDocument(job.id, file, type, previewOnCard);
       toast.success(t("document_saved", { type: t("doc_" + type) }));
       await loadDocs();
     } catch {
@@ -94,6 +104,21 @@ export default function JobCard({
       toast.success(t("document_deleted"));
     } catch {
       toast.error(t("delete_failed"));
+    }
+  };
+
+  const handleToggleCardPreview = async (nextEnabled) => {
+    if (togglingPrev || docs.length === 0) return;
+    setTogglingPrev(true);
+    try {
+      const updated = await setDocumentsPreviewEnabled(docs, nextEnabled);
+      setDocs(updated);
+      onDocsChange?.(job.id, updated);
+      toast.success(nextEnabled ? t("card_preview_enabled") : t("card_preview_disabled"));
+    } catch (err) {
+      toast.error(err?.message || t("update_failed"));
+    } finally {
+      setTogglingPrev(false);
     }
   };
 
@@ -118,8 +143,6 @@ export default function JobCard({
     }
   }, [onToggle, job, isApplied, t]);
 
-  const featuredDoc = useMemo(() => pickFeaturedDocument(docs), [docs]);
-
   const dotColor = isApplied ? "var(--green)" : isUrgent ? "var(--red)"
                  : isSoon    ? "var(--purple)" : "var(--orange)";
 
@@ -128,7 +151,7 @@ export default function JobCard({
     : t("tba");
 
   const examSub = isMonthOnly(job.exam_date)
-    ? (lang === "or" ? "ମାସ ଅନୁମାନ — ତାରିଖ ବାକି" : "Month approx — exact TBA")
+    ? "Month approx — exact TBA"
     : examDays !== null
       ? examDays < 0 ? t("passed")
       : examDays === 0 ? t("today")
@@ -148,16 +171,16 @@ export default function JobCard({
     { key: "other",        i18n: "doc_other" },
   ];
 
-  const featuredBadge = featuredDoc
-    ? t("doc_short_" + (featuredDoc.document_type || "notification"))
-    : "";
+  const featuredBaseType = featuredDoc ? getDocBaseType(featuredDoc.document_type) : "notification";
+  const featuredBadge = featuredDoc ? t("doc_short_" + featuredBaseType) : "";
+  const featuredTypeLabel = featuredDoc ? t("doc_" + featuredBaseType) : "";
 
   const dateCellsBlock = (
     <div style={{
       display: "grid",
       gridTemplateColumns: isApplied
         ? "1fr"
-        : featuredDoc
+        : featuredDoc && previewOnCard
           ? "repeat(auto-fit, minmax(124px, 1fr))"
           : "1fr 1fr",
       gap: 7,
@@ -236,8 +259,8 @@ export default function JobCard({
 
           <div style={{ paddingLeft: 17 }}>
 
-            {/* ── GetMaterial-style Split Section when a Notification/Document exists ── */}
-            {featuredDoc ? (
+            {/* ── Document Display: GetMaterial Split Preview (when checked) OR Click-Only Button (when unchecked) ── */}
+            {featuredDoc && previewOnCard ? (
               <div style={{ display: "flex", gap: 11, alignItems: "flex-start", marginBottom: 9 }}>
                 <div style={{ flex: 1, minWidth: 0 }}>
                   {dateCellsBlock}
@@ -288,7 +311,68 @@ export default function JobCard({
                     <Countdown targetDate={job.last_date} targetTime={job.last_time} />
                   </div>
                 )}
+                {/* Preview unchecked: view only by click (no card thumbnail rendered) */}
+                {featuredDoc && (
+                  <div style={{ marginBottom: 9 }}>
+                    <button
+                      type="button"
+                      onClick={() => setPreviewDoc(featuredDoc)}
+                      className="tg-press"
+                      data-testid={`job-doc-click-only-${job.id}`}
+                      style={{
+                        display: "inline-flex", alignItems: "center", gap: 6,
+                        maxWidth: "100%",
+                        background: "rgba(0, 122, 255, 0.09)",
+                        border: ".5px solid rgba(0, 122, 255, 0.22)",
+                        borderRadius: 10, padding: "7px 12px",
+                        fontSize: 14, fontWeight: 700, color: "var(--blue)",
+                        cursor: "pointer",
+                      }}
+                    >
+                      <FileText size={14} style={{ flexShrink: 0 }} />
+                      <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                        {t("view_document_click", { type: featuredTypeLabel })} — {featuredDoc.file_name}
+                      </span>
+                    </button>
+                  </div>
+                )}
               </>
+            )}
+
+            {/* ── Admin Quick Toggle for Card PDF Preview ── */}
+            {admin && docs.length > 0 && (
+              <label
+                data-testid={`admin-preview-toggle-${job.id}`}
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  gap: 8,
+                  padding: "7px 11px",
+                  marginBottom: 9,
+                  borderRadius: 10,
+                  background: "rgba(0, 122, 255, 0.06)",
+                  border: ".5px solid rgba(0, 122, 255, 0.16)",
+                  cursor: togglingPrev ? "wait" : "pointer",
+                  fontSize: 14,
+                  fontWeight: 600,
+                  color: "var(--l1)",
+                }}
+              >
+                <input
+                  type="checkbox"
+                  checked={previewOnCard}
+                  disabled={togglingPrev}
+                  onChange={(e) => handleToggleCardPreview(e.target.checked)}
+                  style={{
+                    width: 16,
+                    height: 16,
+                    accentColor: "var(--blue)",
+                    cursor: "pointer",
+                    flexShrink: 0,
+                  }}
+                />
+                <span>{t("show_card_preview")}</span>
+              </label>
             )}
 
             {/* ── Notes ── */}
@@ -407,42 +491,64 @@ export default function JobCard({
                       </label>
                     ))}
                   </div>
-                  {docs.map(doc => (
-                    <div key={doc.id} style={{
-                      display: "flex", alignItems: "center", gap: 9,
-                      padding: "8px 0", borderTop: ".5px solid var(--sep)",
-                    }}>
-                      <PdfThumbnail
-                        doc={doc}
-                        tapLabel={t("preview_btn")}
-                        width={42}
-                        height={54}
-                        onClick={() => setPreviewDoc(doc)}
-                      />
-                      <button type="button" onClick={() => setPreviewDoc(doc)}
-                        className="tg-press"
-                        style={{
-                          flex: 1, textAlign: "left", background: "none", border: "none",
-                          fontSize: 15, fontWeight: 600, color: "var(--blue)",
-                          cursor: "pointer", overflow: "hidden",
-                          textOverflow: "ellipsis", whiteSpace: "nowrap", padding: 0,
-                        }}>
-                        {t("doc_" + (doc.document_type || "other"))} — {doc.file_name}
-                      </button>
-                      <button type="button" onClick={() => setPreviewDoc(doc)} className="tg-press"
-                        aria-label={t("preview_doc")}
-                        style={{ background: "none", border: "none", color: "var(--blue)",
-                          cursor: "pointer", padding: 4, display: "flex", flexShrink: 0 }}>
-                        <Eye size={15} />
-                      </button>
-                      <button type="button" onClick={() => deleteDoc(doc)} className="tg-press"
-                        aria-label={t("remove_file")}
-                        style={{ background: "none", border: "none", color: "var(--red)",
-                          cursor: "pointer", padding: 4, display: "flex", flexShrink: 0 }}>
-                        <Trash2 size={14} />
-                      </button>
-                    </div>
-                  ))}
+                  {docs.map(doc => {
+                    const baseType = getDocBaseType(doc.document_type || "other");
+                    const docPreviewAllowed = isDocPreviewEnabled(doc);
+                    return (
+                      <div key={doc.id} style={{
+                        display: "flex", alignItems: "center", gap: 9,
+                        padding: "8px 0", borderTop: ".5px solid var(--sep)",
+                      }}>
+                        {docPreviewAllowed ? (
+                          <PdfThumbnail
+                            doc={doc}
+                            tapLabel={t("preview_btn")}
+                            width={42}
+                            height={54}
+                            onClick={() => setPreviewDoc(doc)}
+                          />
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => setPreviewDoc(doc)}
+                            className="tg-press"
+                            aria-label={t("preview_doc")}
+                            style={{
+                              width: 40, height: 40, borderRadius: 10,
+                              background: "rgba(0, 122, 255, 0.10)",
+                              border: ".5px solid rgba(0, 122, 255, 0.22)",
+                              display: "flex", alignItems: "center", justifyContent: "center",
+                              cursor: "pointer", flexShrink: 0,
+                            }}
+                          >
+                            <FileText size={18} color="var(--blue)" />
+                          </button>
+                        )}
+                        <button type="button" onClick={() => setPreviewDoc(doc)}
+                          className="tg-press"
+                          style={{
+                            flex: 1, textAlign: "left", background: "none", border: "none",
+                            fontSize: 15, fontWeight: 600, color: "var(--blue)",
+                            cursor: "pointer", overflow: "hidden",
+                            textOverflow: "ellipsis", whiteSpace: "nowrap", padding: 0,
+                          }}>
+                          {t("doc_" + baseType)} — {doc.file_name}
+                        </button>
+                        <button type="button" onClick={() => setPreviewDoc(doc)} className="tg-press"
+                          aria-label={t("preview_doc")}
+                          style={{ background: "none", border: "none", color: "var(--blue)",
+                            cursor: "pointer", padding: 4, display: "flex", flexShrink: 0 }}>
+                          <Eye size={15} />
+                        </button>
+                        <button type="button" onClick={() => deleteDoc(doc)} className="tg-press"
+                          aria-label={t("remove_file")}
+                          style={{ background: "none", border: "none", color: "var(--red)",
+                            cursor: "pointer", padding: 4, display: "flex", flexShrink: 0 }}>
+                          <Trash2 size={14} />
+                        </button>
+                      </div>
+                    );
+                  })}
                 </div>
               )}
             </div>

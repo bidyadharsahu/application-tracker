@@ -5,7 +5,9 @@ import { toast } from "sonner";
 import api, { clearToken } from "../lib/api";
 import {
   deleteJobDocument,
+  isDocPreviewEnabled,
   listDocumentsForJobs,
+  setDocumentsPreviewEnabled,
   uploadJobDocument,
 } from "../lib/documents";
 import { sortJobs, getLocalToday } from "../lib/utils-date";
@@ -16,7 +18,7 @@ import { useI18n } from "../lib/i18n";
 const EMPTY_DOCS = [];
 
 export default function AdminDashboard() {
-  const { t, lang, toggleLang } = useI18n();
+  const { t } = useI18n();
   const [jobs,       setJobs]       = useState([]);
   const [docsByJob,  setDocsByJob]  = useState({});
   const [loading,    setLoading]    = useState(true);
@@ -84,7 +86,13 @@ export default function AdminDashboard() {
       return;
     }
 
-    const { pendingNotificationFile, pendingExtraDocs = [], docsToDelete = [] } = docPlan;
+    const {
+      pendingNotificationFile,
+      pendingExtraDocs = [],
+      docsToDelete = [],
+      remainingPersistedDocs = [],
+      showPdfPreview = true,
+    } = docPlan;
     let docHadError = false;
 
     for (const oldDoc of docsToDelete) {
@@ -96,9 +104,22 @@ export default function AdminDashboard() {
       }
     }
 
+    const docsNeedingPreviewSync = remainingPersistedDocs.filter(
+      (d) => isDocPreviewEnabled(d) !== showPdfPreview
+    );
+    if (docsNeedingPreviewSync.length > 0) {
+      try {
+        await setDocumentsPreviewEnabled(docsNeedingPreviewSync, showPdfPreview);
+      } catch (err) {
+        docHadError = true;
+        console.error("Failed to update document preview setting:", err);
+        toast.error(err?.message || t("update_failed"));
+      }
+    }
+
     if (pendingNotificationFile) {
       try {
-        await uploadJobDocument(savedJob.id, pendingNotificationFile, "notification");
+        await uploadJobDocument(savedJob.id, pendingNotificationFile, "notification", showPdfPreview);
       } catch (err) {
         docHadError = true;
         console.error("Failed to upload notification PDF:", err);
@@ -108,7 +129,7 @@ export default function AdminDashboard() {
 
     for (const extra of pendingExtraDocs) {
       try {
-        await uploadJobDocument(savedJob.id, extra.file, extra.type);
+        await uploadJobDocument(savedJob.id, extra.file, extra.type, showPdfPreview);
       } catch (err) {
         docHadError = true;
         console.error("Failed to upload attachment:", err);
@@ -128,9 +149,7 @@ export default function AdminDashboard() {
   };
 
   const del = async (job) => {
-    const msg = lang === "or"
-      ? `"${job.job_name}" ଡିଲିଟ କରିବେ?`
-      : `Delete "${job.job_name}"?`;
+    const msg = `Delete "${job.job_name}"?`;
     if (!window.confirm(msg)) return;
     try { await api.deleteJob(job.id); toast.success(t("deleted_toast")); load(); }
     catch { toast.error(t("delete_failed")); }
@@ -180,10 +199,6 @@ export default function AdminDashboard() {
             </div>
           </div>
           <div style={{ display: "flex", gap: 7, alignItems: "center" }}>
-            <button type="button" onClick={toggleLang} className="lang-switch tg-press"
-              aria-label={lang === "en" ? "Switch to Odia" : "Switch to English"}>
-              {lang === "en" ? "ଓଡ଼ିଆ" : "English"}
-            </button>
             <Link to="/" className="btn btn-gray btn-icon tg-press">
               <ArrowLeft size={17} />
             </Link>
@@ -259,7 +274,7 @@ export default function AdminDashboard() {
               {t("no_jobs_here")}
             </div>
             <div style={{ fontSize: 13, color: "var(--label-3)" }}>
-              {lang === "or" ? "ଉପରେ 'ନୂଆ ଆବେଦନ' ଦ୍ୱାରା ଯୋଡ଼ନ୍ତୁ" : "Tap 'New Job' above to add one"}
+              Tap 'New Job' above to add one
             </div>
           </div>
         ) : (

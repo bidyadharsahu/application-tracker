@@ -6,7 +6,7 @@ import { useI18n } from "../lib/i18n";
 export default function TabBar({ urgentCount }) {
   const location = useLocation();
   const navigate = useNavigate();
-  const { t, lang } = useI18n();
+  const { t } = useI18n();
   const path = location.pathname;
   const navRef = useRef(null);
   const itemRefs = useRef([]);
@@ -52,7 +52,7 @@ export default function TabBar({ urgentCount }) {
       ro?.disconnect();
       window.removeEventListener("resize", measure);
     };
-  }, [activeIdx, lang, path]);
+  }, [activeIdx, path]);
 
   // Hide tab bar on admin screens
   if (path.startsWith("/admin")) return null;

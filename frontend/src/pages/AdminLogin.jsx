@@ -1,13 +1,13 @@
 
 import React, { useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { Eye, EyeOff, Loader2, ShieldCheck, Languages } from "lucide-react";
+import { Eye, EyeOff, Loader2, ShieldCheck } from "lucide-react";
 import { toast } from "sonner";
 import api, { setToken } from "../lib/api";
 import { useI18n } from "../lib/i18n";
 
 export default function AdminLogin() {
-  const { t, lang, toggleLang } = useI18n();
+  const { t } = useI18n();
   const [passcode, setPasscode] = useState("");
   const [showPw,   setShowPw]   = useState(false);
   const [loading,  setLoading]  = useState(false);
@@ -30,19 +30,11 @@ export default function AdminLogin() {
   };
 
   return (
-    <div data-lang={lang} style={{
+    <div style={{
       position: "fixed", inset: 0, overflow: "auto",
       background: "transparent",
       display: "flex", flexDirection: "column",
     }}>
-      {/* Language toggle */}
-      <div style={{ position: "absolute", top: "calc(14px + var(--sat))", right: 16, zIndex: 10 }}>
-        <button type="button" onClick={toggleLang} className="lang-switch tg-press">
-          <Languages size={12} strokeWidth={2.4} />
-          {lang === "en" ? "ଓଡ଼ିଆ" : "English"}
-        </button>
-      </div>
-
       {/* Hero — iPhone 17 deep blue gradient */}
       <div style={{
         background: "linear-gradient(155deg,#003C8F 0%,#0060DF 45%,#4E72E5 80%,#7A5AF8 100%)",

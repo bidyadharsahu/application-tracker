@@ -3,7 +3,7 @@ import React, { useEffect, useState, useMemo, useCallback } from "react";
 import { useSearchParams } from "react-router-dom";
 import {
   Search, X, CheckCircle2, ChevronRight,
-  AlertTriangle, Calendar, Languages,
+  AlertTriangle, Calendar,
 } from "lucide-react";
 import api from "../lib/api";
 import { listDocumentsForJobs } from "../lib/documents";
@@ -36,13 +36,12 @@ const getStatus = (j, today) => {
 };
 
 export default function Landing() {
-  const { t, lang, toggleLang } = useI18n();
+  const { t } = useI18n();
   const [jobs,       setJobs]       = useState([]);
   const [docsByJob,  setDocsByJob]  = useState({});
   const [loading,    setLoading]    = useState(true);
   const [query,      setQuery]      = useState("");
   const [showSearch, setShowSearch] = useState(false);
-  const [langAnim,   setLangAnim]   = useState(false);
   const [searchParams, setSearchParams] = useSearchParams();
   const tab   = searchParams.get("tab");
   const today = getLocalToday();
@@ -72,15 +71,10 @@ export default function Landing() {
   useEffect(() => {
     jobs.forEach(async j => {
       if (j.start_date && j.start_date <= today && !j.notified && !j.applied) {
-        toast.success(`${j.job_name} ${lang === "or" ? "ଏବେ ଖୋଲାଯାଇଛି!" : "is now open!"}`);
+        toast.success(`${j.job_name} is now open!`);
         try { await api.markNotified?.(j.id); } catch {}
       }
     });
-    const urg = jobs.filter(j => {
-      if (j.applied) return false;
-      const d = daysUntil(j.last_date);
-      return d !== null && d <= 3 && d >= 0;
-    }).length;
   }, [jobs, today]);
 
   const handleToggle = async (job) => {
@@ -96,12 +90,6 @@ export default function Landing() {
       console.error("Update failed:", e);
       toast.error(e?.message || t("update_failed"));
     }
-  };
-
-  const handleLangToggle = () => {
-    setLangAnim(true);
-    setTimeout(() => setLangAnim(false), 340);
-    toggleLang();
   };
 
   const counts = useMemo(() => ({
@@ -150,19 +138,6 @@ export default function Landing() {
   const hour     = new Date().getHours();
   const greetKey = hour < 12 ? "greet_morning" : hour < 17 ? "greet_afternoon" : "greet_evening";
   const goTab    = k => { setQuery(""); setShowSearch(false); setSearchParams(k ? { tab: k } : {}); };
-  const langLabel = lang === "en" ? "ଓଡ଼ିଆ" : "English";
-
-  const LangBtn = () => (
-    <button
-      type="button"
-      onClick={handleLangToggle}
-      className={"lang-switch" + (langAnim ? " lang-switching" : "")}
-      aria-label={lang === "en" ? "Switch to Odia" : "Switch to English"}
-    >
-      <Languages size={12} strokeWidth={2.4} />
-      {langLabel}
-    </button>
-  );
 
   const examIn = date => {
     const d = daysUntil(date);
@@ -171,19 +146,16 @@ export default function Landing() {
 
   /* ════════ HOME ════════ */
   if (!tab) return (
-    <main className="app-screen a-tab" data-lang={lang}>
+    <main className="app-screen a-tab">
       {/* Large title — iPhone 17 style with gradient tint */}
       <header className="nav-large-title" style={{
         background: "linear-gradient(180deg, rgba(180,196,220,0.96) 0%, rgba(218,224,234,0.90) 100%)",
       }}>
-        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start" }}>
-          <div>
-            <p className="eyebrow">{t(greetKey)}</p>
-            <h1>{t("app_title")}</h1>
-          </div>
-          <LangBtn />
+        <div>
+          <p className="eyebrow">{t(greetKey)}</p>
+          <h1>{t("app_title")}</h1>
         </div>
-        <LiveClock lang={lang} />
+        <LiveClock />
       </header>
 
       <TabBar urgentCount={urgent.length} />
@@ -296,7 +268,7 @@ export default function Landing() {
   const cfg = cfgMap[tab] || cfgMap.pending;
 
   return (
-    <main className="app-screen" data-lang={lang}>
+    <main className="app-screen">
       <header className="nav-inline-title a-tab">
         <div style={{ flex:1, minWidth:0 }}>
           <h2 style={{ overflow:"hidden", textOverflow:"ellipsis", whiteSpace:"nowrap" }}>
@@ -304,7 +276,6 @@ export default function Landing() {
           </h2>
           {cfg.subKey && <p style={{ fontSize:14, color:"var(--label-3)", marginTop:1 }}>{t(cfg.subKey)}</p>}
         </div>
-        <LangBtn />
         <button type="button"
           onClick={() => { setShowSearch(s => !s); if (showSearch) setQuery(""); }}
           className="btn btn-gray btn-icon tg-press"
@@ -358,10 +329,10 @@ export default function Landing() {
   );
 }
 
-function LiveClock({ lang }) {
+function LiveClock() {
   const [now, setNow] = useState(new Date());
   useEffect(() => { const t = setInterval(() => setNow(new Date()), 1000); return () => clearInterval(t); }, []);
-  const loc = lang === "or" ? "or-IN" : "en-IN";
+  const loc = "en-IN";
   return (
     <p style={{ fontSize:16, color:"var(--label-3)", marginTop:5, fontWeight:500 }}>
       {now.toLocaleDateString(loc, { weekday:"short", day:"numeric", month:"short" })}

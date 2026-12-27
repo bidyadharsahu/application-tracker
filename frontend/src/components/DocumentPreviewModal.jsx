@@ -4,7 +4,7 @@ import {
   X, Download, ExternalLink, ZoomIn, ZoomOut, RotateCcw,
   FileText, Loader2, AlertCircle,
 } from "lucide-react";
-import { getSignedDocumentUrl } from "../lib/documents";
+import { getDocBaseType, getSignedDocumentUrl } from "../lib/documents";
 import { isImageFile, loadPdfDocument } from "../lib/pdfRenderer";
 import { useI18n } from "../lib/i18n";
 
@@ -115,10 +115,12 @@ export default function DocumentPreviewModal({
 
     let cancelled = false;
     let observer = null;
+    const activeRenderTasks = new Set();
 
     const renderPageCanvas = async (pageNum, pageWrap, canvas, availWidth, dpr) => {
       if (cancelled || canvas.dataset.rendered === "1") return;
       canvas.dataset.rendered = "1";
+      let renderTask = null;
       try {
         const page = await pdf.getPage(pageNum);
         if (cancelled) return;
@@ -137,11 +139,16 @@ export default function DocumentPreviewModal({
         ctx.fillStyle = "#ffffff";
         ctx.fillRect(0, 0, canvas.width, canvas.height);
 
-        await page.render({ canvasContext: ctx, viewport: renderViewport }).promise;
+        renderTask = page.render({ canvasContext: ctx, viewport: renderViewport });
+        activeRenderTasks.add(renderTask);
+        await renderTask.promise;
         page.cleanup();
       } catch (err) {
+        if (cancelled || err?.name === "RenderingCancelledException") return;
         canvas.dataset.rendered = "0";
         console.error(`Failed to render page ${pageNum}:`, err);
+      } finally {
+        if (renderTask) activeRenderTasks.delete(renderTask);
       }
     };
 
@@ -214,12 +221,17 @@ export default function DocumentPreviewModal({
     return () => {
       cancelled = true;
       observer?.disconnect();
+      activeRenderTasks.forEach((task) => {
+        try { task.cancel(); } catch {}
+      });
+      activeRenderTasks.clear();
     };
   }, [open, isImage, loading, renderError, useIframeFallback, numPages, zoom]);
 
   if (!open || !doc) return null;
 
-  const docTypeKey = doc.document_type ? `doc_${doc.document_type}` : "doc_notification";
+  const baseType = doc.document_type ? getDocBaseType(doc.document_type) : "notification";
+  const docTypeKey = `doc_${baseType}`;
   const docTypeLabel = t(docTypeKey) === docTypeKey ? t("doc_notification") : t(docTypeKey);
 
   const handleDownload = async () => {
