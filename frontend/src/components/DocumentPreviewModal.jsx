@@ -136,6 +136,7 @@ export default function DocumentPreviewModal({
         canvas.style.height = `${Math.ceil(displayViewport.height)}px`;
 
         const ctx = canvas.getContext("2d", { alpha: false });
+        if (!ctx) return;
         ctx.fillStyle = "#ffffff";
         ctx.fillRect(0, 0, canvas.width, canvas.height);
 

@@ -112,8 +112,10 @@ export default function JobCard({
     setTogglingPrev(true);
     try {
       const updated = await setDocumentsPreviewEnabled(docs, nextEnabled);
-      setDocs(updated);
-      onDocsChange?.(job.id, updated);
+      if (Array.isArray(updated)) {
+        setDocs(updated);
+        onDocsChange?.(job.id, updated);
+      }
       toast.success(nextEnabled ? t("card_preview_enabled") : t("card_preview_disabled"));
     } catch (err) {
       toast.error(err?.message || t("update_failed"));
