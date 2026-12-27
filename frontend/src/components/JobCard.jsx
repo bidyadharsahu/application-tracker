@@ -1,16 +1,31 @@
-import React, { useState, useEffect, useCallback } from "react";
+import React, { useState, useEffect, useCallback, useMemo } from "react";
 import {
   ExternalLink, CalendarDays, FileText, CheckCircle2, Circle,
   Pencil, Trash2, Copy, ChevronDown, ChevronUp, Paperclip,
-  User, Lock, Tag, RotateCcw,
+  User, Lock, Tag, RotateCcw, Eye,
 } from "lucide-react";
 import { formatDate, daysUntil, isMonthOnly, getMonthName, getLocalToday } from "../lib/utils-date";
 import Countdown from "./Countdown";
-import { supabase } from "../lib/supabase";
+import PdfThumbnail from "./PdfThumbnail";
+import DocumentPreviewModal from "./DocumentPreviewModal";
+import {
+  deleteJobDocument,
+  listJobDocuments,
+  pickFeaturedDocument,
+  uploadJobDocument,
+} from "../lib/documents";
 import { useI18n } from "../lib/i18n";
 import { toast } from "sonner";
 
-export default function JobCard({ job, admin = false, onToggle, onEdit, onDelete }) {
+export default function JobCard({
+  job,
+  admin = false,
+  docs: externalDocs,
+  onDocsChange,
+  onToggle,
+  onEdit,
+  onDelete,
+}) {
   const { t, lang } = useI18n();
   const isApplied = !!job.applied;
   const today     = getLocalToday();
@@ -18,9 +33,10 @@ export default function JobCard({ job, admin = false, onToggle, onEdit, onDelete
   const allBlank  = !job.start_date && !job.exam_date && !job.last_date;
   const isSoon    = isFuture || allBlank;
 
-  const [docsOpen,  setDocsOpen]  = useState(false);
-  const [docs,      setDocs]      = useState([]);
-  const [uploading, setUploading] = useState(false);
+  const [docsOpen,   setDocsOpen]   = useState(false);
+  const [docs,       setDocs]       = useState(() => externalDocs || []);
+  const [uploading,  setUploading]  = useState(false);
+  const [previewDoc, setPreviewDoc] = useState(null);
 
   const examDays     = job.exam_date ? daysUntil(job.exam_date) : null;
   const deadlineDays = job.last_date ? daysUntil(job.last_date) : null;
@@ -29,39 +45,56 @@ export default function JobCard({ job, admin = false, onToggle, onEdit, onDelete
     (examDays !== null && examDays >= 0 && examDays <= 5)
   );
 
-  const loadDocs = useCallback(async () => {
-    const { data } = await supabase
-      .from("job_documents").select("*").eq("job_id", job.id);
-    setDocs(data || []);
-  }, [job.id]);
+  // Sync with parent batch-loaded documents
+  useEffect(() => {
+    if (externalDocs !== undefined) {
+      setDocs(externalDocs || []);
+    }
+  }, [externalDocs]);
 
-  useEffect(() => { if (docsOpen) loadDocs(); }, [docsOpen, loadDocs]);
+  const loadDocs = useCallback(async () => {
+    try {
+      const data = await listJobDocuments(job.id);
+      setDocs(data);
+      onDocsChange?.(job.id, data);
+    } catch {}
+  }, [job.id, onDocsChange]);
+
+  // Fallback load if card is mounted standalone without externalDocs
+  useEffect(() => {
+    if (externalDocs === undefined) {
+      loadDocs();
+    }
+  }, [externalDocs, loadDocs]);
+
+  useEffect(() => {
+    if (docsOpen && externalDocs === undefined) loadDocs();
+  }, [docsOpen, externalDocs, loadDocs]);
 
   const uploadDoc = async (file, type) => {
     setUploading(true);
     try {
-      const path = `${job.id}/${type}-${Date.now()}-${file.name}`;
-      const { error } = await supabase.storage.from("job-documents").upload(path, file);
-      if (error) { toast.error(t("upload_failed")); return; }
-      await supabase.from("job_documents").insert({
-        job_id: job.id, file_name: file.name, file_path: path, document_type: type,
-      });
+      await uploadJobDocument(job.id, file, type);
       toast.success(t("document_saved", { type: t("doc_" + type) }));
-      loadDocs();
-    } finally { setUploading(false); }
+      await loadDocs();
+    } catch {
+      toast.error(t("upload_failed"));
+    } finally {
+      setUploading(false);
+    }
   };
 
   const deleteDoc = async (doc) => {
     if (!window.confirm(t("doc_delete_confirm", { name: doc.file_name }))) return;
-    await supabase.storage.from("job-documents").remove([doc.file_path]);
-    await supabase.from("job_documents").delete().eq("id", doc.id);
-    setDocs(prev => prev.filter(d => d.id !== doc.id));
-    toast.success(t("document_deleted"));
-  };
-
-  const openDoc = async (p) => {
-    const { data } = await supabase.storage.from("job-documents").createSignedUrl(p, 60);
-    if (data?.signedUrl) window.open(data.signedUrl, "_blank");
+    try {
+      await deleteJobDocument(doc);
+      const next = docs.filter((d) => d.id !== doc.id);
+      setDocs(next);
+      onDocsChange?.(job.id, next);
+      toast.success(t("document_deleted"));
+    } catch {
+      toast.error(t("delete_failed"));
+    }
   };
 
   const copy = (text, labelKey) => {
@@ -85,6 +118,8 @@ export default function JobCard({ job, admin = false, onToggle, onEdit, onDelete
     }
   }, [onToggle, job, isApplied, t]);
 
+  const featuredDoc = useMemo(() => pickFeaturedDocument(docs), [docs]);
+
   const dotColor = isApplied ? "var(--green)" : isUrgent ? "var(--red)"
                  : isSoon    ? "var(--purple)" : "var(--orange)";
 
@@ -107,293 +142,379 @@ export default function JobCard({ job, admin = false, onToggle, onEdit, onDelete
     : "var(--l3)";
 
   const DOC_TYPES = [
-    { key: "admit_card", i18n: "doc_admit_card" },
-    { key: "result",     i18n: "doc_result" },
-    { key: "other",      i18n: "doc_other" },
+    { key: "notification", i18n: "doc_notification" },
+    { key: "admit_card",   i18n: "doc_admit_card" },
+    { key: "result",       i18n: "doc_result" },
+    { key: "other",        i18n: "doc_other" },
   ];
 
+  const featuredBadge = featuredDoc
+    ? t("doc_short_" + (featuredDoc.document_type || "notification"))
+    : "";
+
+  const dateCellsBlock = (
+    <div style={{
+      display: "grid",
+      gridTemplateColumns: isApplied
+        ? "1fr"
+        : featuredDoc
+          ? "repeat(auto-fit, minmax(124px, 1fr))"
+          : "1fr 1fr",
+      gap: 7,
+      marginBottom: 9,
+    }}>
+      {!isApplied && (
+        <DateCell
+          icon={<CalendarDays size={12} color="var(--l4)" />}
+          label={t("last_date")}
+          value={job.last_date ? formatDate(job.last_date) : t("tba")}
+          sub={
+            deadlineDays !== null && deadlineDays >= 0
+              ? deadlineDays === 0 ? t("today")
+              : deadlineDays === 1 ? t("tomorrow")
+              : t("days_left", { n: deadlineDays })
+              : deadlineDays !== null && deadlineDays < 0 ? t("overdue") : null
+          }
+          subColor={deadlineDays !== null && deadlineDays <= 1 ? "var(--red)" : "#B25900"}
+        />
+      )}
+      <DateCell
+        icon={<FileText size={12} color="var(--l4)" />}
+        label={t("exam_date")}
+        value={examVal}
+        sub={examSub}
+        subColor={examSubColor}
+      />
+    </div>
+  );
+
   return (
-    /* CRITICAL: NO overflow:hidden on the card — it clips the button row at the bottom.
-       Border-radius still works without overflow:hidden on modern browsers. */
-    <article className="ios-card" style={{ overflow: "visible" }}>
-      <div style={{ padding: "15px 15px 14px", borderRadius: "inherit" }}>
+    <>
+      <article className="ios-card" style={{ overflow: "visible" }}>
+        <div style={{ padding: "15px 15px 14px", borderRadius: "inherit" }}>
 
-        {/* ── Title row ── */}
-        <div style={{ display: "flex", alignItems: "flex-start", gap: 9, marginBottom: 9 }}>
-          <div style={{
-            width: 8, height: 8, borderRadius: "50%", background: dotColor,
-            marginTop: 6, flexShrink: 0,
-            boxShadow: `0 0 0 3px ${dotColor}28`,
-          }} />
-          <h3 style={{
-            fontSize: 18, fontWeight: 700, color: "var(--l1)",
-            flex: 1, lineHeight: 1.35, letterSpacing: "-.01em",
-          }}>
-            {job.job_name}
-          </h3>
-          <span className={`status-pill ${
-            isApplied ? "pill-applied" : isUrgent ? "pill-urgent"
-            : isSoon  ? "pill-notice"  : "pill-pending"
-          }`} style={{ flexShrink: 0 }}>
-            {isApplied ? `✓ ${t("status_applied")}`
-             : isUrgent ? t("status_urgent")
-             : isSoon   ? t("status_soon")
-             : t("status_pending")}
-          </span>
-        </div>
-
-        {/* ── Tags ── */}
-        {job.tags && (
-          <div className="scroll-x" style={{ marginBottom: 9, paddingLeft: 17 }}>
-            {job.tags.split(",").map((tg, i) => tg.trim() && (
-              <span key={i} style={{
-                display: "inline-flex", alignItems: "center", gap: 3,
-                background: "rgba(0,122,255,.09)", color: "var(--blue)",
-                border: ".5px solid rgba(0,122,255,.16)",
-                padding: "3px 9px", borderRadius: 99,
-                fontSize: 14, fontWeight: 600, whiteSpace: "nowrap", flexShrink: 0,
-              }}>
-                <Tag size={9} />{tg.trim()}
-              </span>
-            ))}
-          </div>
-        )}
-
-        <div style={{ paddingLeft: 17 }}>
-
-          {/* ── Date cells ── */}
-          <div style={{
-            display: "grid",
-            gridTemplateColumns: isApplied ? "1fr" : "1fr 1fr",
-            gap: 7, marginBottom: 9,
-          }}>
-            {!isApplied && (
-              <DateCell
-                icon={<CalendarDays size={12} color="var(--l4)" />}
-                label={t("last_date")}
-                value={job.last_date ? formatDate(job.last_date) : t("tba")}
-                sub={
-                  deadlineDays !== null && deadlineDays >= 0
-                    ? deadlineDays === 0 ? t("today")
-                    : deadlineDays === 1 ? t("tomorrow")
-                    : t("days_left", { n: deadlineDays })
-                    : deadlineDays !== null && deadlineDays < 0 ? t("overdue") : null
-                }
-                subColor={deadlineDays !== null && deadlineDays <= 1 ? "var(--red)" : "#B25900"}
-              />
-            )}
-            <DateCell
-              icon={<FileText size={12} color="var(--l4)" />}
-              label={t("exam_date")}
-              value={examVal}
-              sub={examSub}
-              subColor={examSubColor}
-            />
+          {/* ── Title row ── */}
+          <div style={{ display: "flex", alignItems: "flex-start", gap: 9, marginBottom: 9 }}>
+            <div style={{
+              width: 8, height: 8, borderRadius: "50%", background: dotColor,
+              marginTop: 6, flexShrink: 0,
+              boxShadow: `0 0 0 3px ${dotColor}28`,
+            }} />
+            <h3 style={{
+              fontSize: 18, fontWeight: 700, color: "var(--l1)",
+              flex: 1, lineHeight: 1.35, letterSpacing: "-.01em",
+            }}>
+              {job.job_name}
+            </h3>
+            <span className={`status-pill ${
+              isApplied ? "pill-applied" : isUrgent ? "pill-urgent"
+              : isSoon  ? "pill-notice"  : "pill-pending"
+            }`} style={{ flexShrink: 0 }}>
+              {isApplied ? `✓ ${t("status_applied")}`
+               : isUrgent ? t("status_urgent")
+               : isSoon   ? t("status_soon")
+               : t("status_pending")}
+            </span>
           </div>
 
-          {/* ── Countdown ── */}
-          {!isApplied && job.last_date && (
-            <div style={{ marginBottom: 9 }}>
-              <Countdown targetDate={job.last_date} targetTime={job.last_time} />
-            </div>
-          )}
-
-          {/* ── Notes ── */}
-          {job.notes && (
-            <div style={{
-              background: "rgba(120,120,128,.07)",
-              border: ".5px solid rgba(255,255,255,.50)",
-              borderRadius: 10, padding: "10px 12px", marginBottom: 9,
-              fontSize: 16, color: "var(--l2)", lineHeight: 1.55,
-            }}>
-              {job.notes}
-            </div>
-          )}
-
-          {/* ── Login credentials ── */}
-          {(job.app_username || job.app_password) && (
-            <div style={{
-              background: "rgba(0,122,255,.07)",
-              border: ".5px solid rgba(0,122,255,.14)",
-              borderRadius: 10, padding: "10px 12px", marginBottom: 9,
-            }}>
-              <div style={{
-                fontSize: 13, fontWeight: 700, color: "var(--blue)",
-                textTransform: "uppercase", letterSpacing: ".06em", marginBottom: 7,
-              }}>
-                {t("login_label")}
-              </div>
-              <div style={{ display: "flex", flexWrap: "wrap", gap: 7 }}>
-                {job.app_username && (
-                  <button type="button" onClick={() => copy(job.app_username, "username_label")}
-                    className="tg-press"
-                    style={{
-                      display: "flex", alignItems: "center", gap: 5,
-                      background: "rgba(255,255,255,.72)",
-                      border: ".5px solid rgba(255,255,255,.82)",
-                      borderRadius: 8, padding: "7px 11px",
-                      fontSize: 16, fontWeight: 600, color: "var(--l1)", cursor: "pointer",
-                    }}>
-                    <User size={12} color="var(--blue)" />
-                    {job.app_username}
-                    <Copy size={10} color="var(--l4)" />
-                  </button>
-                )}
-                {job.app_password && (
-                  <button type="button" onClick={() => copy(job.app_password, "password_label")}
-                    className="tg-press"
-                    style={{
-                      display: "flex", alignItems: "center", gap: 5,
-                      background: "rgba(255,255,255,.72)",
-                      border: ".5px solid rgba(255,255,255,.82)",
-                      borderRadius: 8, padding: "7px 11px",
-                      fontSize: 16, fontWeight: 600, color: "var(--l1)", cursor: "pointer",
-                    }}>
-                    <Lock size={12} color="var(--blue)" />
-                    {job.app_password}
-                    <Copy size={10} color="var(--l4)" />
-                  </button>
-                )}
-              </div>
-            </div>
-          )}
-
-          {/* ── Documents accordion ── */}
-          <div style={{ marginBottom: 11 }}>
-            <button type="button" onClick={() => setDocsOpen(p => !p)}
-              className="tg-press"
-              style={{
-                display: "flex", alignItems: "center", gap: 8, width: "100%",
-                background: "rgba(120,120,128,.07)",
-                border: ".5px solid rgba(255,255,255,.45)",
-                borderRadius: docsOpen ? "10px 10px 0 0" : 10,
-                padding: "10px 13px", fontSize: 16, fontWeight: 600,
-                color: "var(--l2)", cursor: "pointer", transition: "border-radius .15s",
-              }}>
-              <Paperclip size={14} color="var(--l3)" />
-              <span>{t("documents")}</span>
-              {docs.length > 0 && (
-                <span style={{
-                  background: "var(--blue)", color: "#fff",
-                  borderRadius: 99, padding: "0 7px",
-                  fontSize: 13, fontWeight: 700, marginLeft: 2,
+          {/* ── Tags ── */}
+          {job.tags && (
+            <div className="scroll-x" style={{ marginBottom: 9, paddingLeft: 17 }}>
+              {job.tags.split(",").map((tg, i) => tg.trim() && (
+                <span key={i} style={{
+                  display: "inline-flex", alignItems: "center", gap: 3,
+                  background: "rgba(0,122,255,.09)", color: "var(--blue)",
+                  border: ".5px solid rgba(0,122,255,.16)",
+                  padding: "3px 9px", borderRadius: 99,
+                  fontSize: 14, fontWeight: 600, whiteSpace: "nowrap", flexShrink: 0,
                 }}>
-                  {docs.length}
+                  <Tag size={9} />{tg.trim()}
                 </span>
-              )}
-              <span style={{ marginLeft: "auto" }}>
-                {docsOpen ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
-              </span>
-            </button>
+              ))}
+            </div>
+          )}
 
-            {docsOpen && (
-              <div className="a-in" style={{
-                background: "rgba(120,120,128,.05)",
-                border: ".5px solid rgba(255,255,255,.40)",
-                borderTop: "none", borderRadius: "0 0 10px 10px", padding: 11,
-              }}>
-                <div className="scroll-x" style={{ marginBottom: docs.length > 0 ? 9 : 0 }}>
-                  {DOC_TYPES.map(({ key, i18n }) => (
-                    <label key={key} className="tg-press" style={{
+          <div style={{ paddingLeft: 17 }}>
+
+            {/* ── GetMaterial-style Split Section when a Notification/Document exists ── */}
+            {featuredDoc ? (
+              <div style={{ display: "flex", gap: 11, alignItems: "flex-start", marginBottom: 9 }}>
+                <div style={{ flex: 1, minWidth: 0 }}>
+                  {dateCellsBlock}
+
+                  {!isApplied && job.last_date && (
+                    <div style={{ marginBottom: 6 }}>
+                      <Countdown targetDate={job.last_date} targetTime={job.last_time} />
+                    </div>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={() => setPreviewDoc(featuredDoc)}
+                    className="tg-press"
+                    data-testid={`job-doc-pill-${job.id}`}
+                    style={{
                       display: "inline-flex", alignItems: "center", gap: 5,
-                      background: "rgba(255,255,255,.68)",
-                      border: ".5px solid rgba(255,255,255,.72)",
-                      borderRadius: 99, padding: "6px 12px",
-                      fontSize: 15, fontWeight: 600, color: "var(--l2)",
-                      cursor: "pointer", flexShrink: 0,
-                      opacity: uploading ? .5 : 1,
-                    }}>
-                      {t(i18n)}
-                      <input type="file" style={{ display: "none" }}
-                        accept=".pdf,.jpg,.jpeg,.png" disabled={uploading}
-                        onChange={e => e.target.files[0] && uploadDoc(e.target.files[0], key)} />
-                    </label>
-                  ))}
-                </div>
-                {docs.map(doc => (
-                  <div key={doc.id} style={{
-                    display: "flex", alignItems: "center", gap: 9,
-                    padding: "8px 0", borderTop: ".5px solid var(--sep)",
-                  }}>
-                    <span style={{ fontSize: 22, flexShrink: 0 }}>
-                      {doc.document_type === "admit_card" ? "🎫"
-                       : doc.document_type === "result" ? "📊" : "📄"}
+                      maxWidth: "100%",
+                      background: "rgba(0, 122, 255, 0.09)",
+                      border: ".5px solid rgba(0, 122, 255, 0.22)",
+                      borderRadius: 99, padding: "4px 10px",
+                      fontSize: 13, fontWeight: 700, color: "var(--blue)",
+                      cursor: "pointer",
+                    }}
+                  >
+                    <Eye size={12} style={{ flexShrink: 0 }} />
+                    <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                      {featuredDoc.file_name}
                     </span>
-                    <button type="button" onClick={() => openDoc(doc.file_path)}
-                      className="tg-press"
-                      style={{
-                        flex: 1, textAlign: "left", background: "none", border: "none",
-                        fontSize: 16, fontWeight: 600, color: "var(--blue)",
-                        cursor: "pointer", overflow: "hidden",
-                        textOverflow: "ellipsis", whiteSpace: "nowrap", padding: 0,
-                      }}>
-                      {t("doc_" + doc.document_type)} — {doc.file_name}
-                    </button>
-                    <button type="button" onClick={() => deleteDoc(doc)} className="tg-press"
-                      style={{ background: "none", border: "none", color: "var(--red)",
-                        cursor: "pointer", padding: 4, display: "flex", flexShrink: 0 }}>
-                      <Trash2 size={13} />
-                    </button>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
+                  </button>
+                </div>
 
-          {/* ── Separator ── */}
-          <div style={{ height: .5, background: "var(--sep)", marginBottom: 11 }} />
-
-          {/* ── Action buttons — always fully visible, no clipping ── */}
-          <div style={{ display: "flex", gap: 7 }}>
-            {isFuture ? (
-              <div style={{
-                flex: 1, display: "flex", alignItems: "center", justifyContent: "center",
-                background: "rgba(120,120,128,.07)",
-                borderRadius: 12, padding: "11px 8px",
-                fontSize: 16, fontWeight: 600, color: "var(--l3)",
-                border: ".5px solid rgba(255,255,255,.40)",
-              }}>
-                {t("opens_on", { date: formatDate(job.start_date) })}
+                {/* Right-side GetMaterial live Page-1 PDF preview card */}
+                <PdfThumbnail
+                  doc={featuredDoc}
+                  badgeLabel={featuredBadge}
+                  tapLabel={t("preview_btn")}
+                  width={96}
+                  height={128}
+                  onClick={() => setPreviewDoc(featuredDoc)}
+                />
               </div>
-            ) : isApplied ? (
-              <a href={job.apply_link} target="_blank" rel="noopener noreferrer"
-                className="btn btn-success-tinted tg-press"
-                style={{ flex: 1, textDecoration: "none" }}>
-                <CheckCircle2 size={15} strokeWidth={2.5} />
-                {t("applied_open_link")}
-              </a>
             ) : (
-              <a href={job.apply_link} target="_blank" rel="noopener noreferrer"
-                className="btn btn-filled tg-press"
-                style={{ flex: 1, textDecoration: "none" }}>
-                {t("apply_now")}
-                <ExternalLink size={14} strokeWidth={2.5} />
-              </a>
-            )}
-
-            <button type="button" onClick={handleToggle}
-              className="btn btn-gray tg-press" style={{ flexShrink: 0, minWidth: 80 }}>
-              {isApplied ? <RotateCcw size={15} /> : <Circle size={15} />}
-              {isApplied ? t("undo_btn") : t("mark_btn")}
-            </button>
-
-            {admin && (
               <>
-                <button type="button" onClick={() => onEdit?.(job)}
-                  className="btn btn-gray btn-icon tg-press">
-                  <Pencil size={15} />
-                </button>
-                <button type="button" onClick={() => onDelete?.(job)}
-                  className="btn btn-danger-tinted btn-icon tg-press">
-                  <Trash2 size={15} />
-                </button>
+                {dateCellsBlock}
+                {!isApplied && job.last_date && (
+                  <div style={{ marginBottom: 9 }}>
+                    <Countdown targetDate={job.last_date} targetTime={job.last_time} />
+                  </div>
+                )}
               </>
             )}
-          </div>
 
+            {/* ── Notes ── */}
+            {job.notes && (
+              <div style={{
+                background: "rgba(120,120,128,.07)",
+                border: ".5px solid rgba(255,255,255,.50)",
+                borderRadius: 10, padding: "10px 12px", marginBottom: 9,
+                fontSize: 16, color: "var(--l2)", lineHeight: 1.55,
+              }}>
+                {job.notes}
+              </div>
+            )}
+
+            {/* ── Login credentials ── */}
+            {(job.app_username || job.app_password) && (
+              <div style={{
+                background: "rgba(0,122,255,.07)",
+                border: ".5px solid rgba(0,122,255,.14)",
+                borderRadius: 10, padding: "10px 12px", marginBottom: 9,
+              }}>
+                <div style={{
+                  fontSize: 13, fontWeight: 700, color: "var(--blue)",
+                  textTransform: "uppercase", letterSpacing: ".06em", marginBottom: 7,
+                }}>
+                  {t("login_label")}
+                </div>
+                <div style={{ display: "flex", flexWrap: "wrap", gap: 7 }}>
+                  {job.app_username && (
+                    <button type="button" onClick={() => copy(job.app_username, "username_label")}
+                      className="tg-press"
+                      style={{
+                        display: "flex", alignItems: "center", gap: 5,
+                        background: "rgba(255,255,255,.72)",
+                        border: ".5px solid rgba(255,255,255,.82)",
+                        borderRadius: 8, padding: "7px 11px",
+                        fontSize: 16, fontWeight: 600, color: "var(--l1)", cursor: "pointer",
+                      }}>
+                      <User size={12} color="var(--blue)" />
+                      {job.app_username}
+                      <Copy size={10} color="var(--l4)" />
+                    </button>
+                  )}
+                  {job.app_password && (
+                    <button type="button" onClick={() => copy(job.app_password, "password_label")}
+                      className="tg-press"
+                      style={{
+                        display: "flex", alignItems: "center", gap: 5,
+                        background: "rgba(255,255,255,.72)",
+                        border: ".5px solid rgba(255,255,255,.82)",
+                        borderRadius: 8, padding: "7px 11px",
+                        fontSize: 16, fontWeight: 600, color: "var(--l1)", cursor: "pointer",
+                      }}>
+                      <Lock size={12} color="var(--blue)" />
+                      {job.app_password}
+                      <Copy size={10} color="var(--l4)" />
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {/* ── Documents accordion ── */}
+            <div style={{ marginBottom: 11 }}>
+              <button type="button" onClick={() => setDocsOpen(p => !p)}
+                className="tg-press"
+                style={{
+                  display: "flex", alignItems: "center", gap: 8, width: "100%",
+                  background: "rgba(120,120,128,.07)",
+                  border: ".5px solid rgba(255,255,255,.45)",
+                  borderRadius: docsOpen ? "10px 10px 0 0" : 10,
+                  padding: "10px 13px", fontSize: 16, fontWeight: 600,
+                  color: "var(--l2)", cursor: "pointer", transition: "border-radius .15s",
+                }}>
+                <Paperclip size={14} color="var(--l3)" />
+                <span>{t("documents")}</span>
+                {docs.length > 0 && (
+                  <span style={{
+                    background: "var(--blue)", color: "#fff",
+                    borderRadius: 99, padding: "0 7px",
+                    fontSize: 13, fontWeight: 700, marginLeft: 2,
+                  }}>
+                    {docs.length}
+                  </span>
+                )}
+                <span style={{ marginLeft: "auto" }}>
+                  {docsOpen ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+                </span>
+              </button>
+
+              {docsOpen && (
+                <div className="a-in" style={{
+                  background: "rgba(120,120,128,.05)",
+                  border: ".5px solid rgba(255,255,255,.40)",
+                  borderTop: "none", borderRadius: "0 0 10px 10px", padding: 11,
+                }}>
+                  <div className="scroll-x" style={{ marginBottom: docs.length > 0 ? 9 : 0 }}>
+                    {DOC_TYPES.map(({ key, i18n }) => (
+                      <label key={key} className="tg-press" style={{
+                        display: "inline-flex", alignItems: "center", gap: 5,
+                        background: "rgba(255,255,255,.68)",
+                        border: ".5px solid rgba(255,255,255,.72)",
+                        borderRadius: 99, padding: "6px 12px",
+                        fontSize: 15, fontWeight: 600, color: "var(--l2)",
+                        cursor: "pointer", flexShrink: 0,
+                        opacity: uploading ? .5 : 1,
+                      }}>
+                        {t(i18n)}
+                        <input type="file" style={{ display: "none" }}
+                          accept=".pdf,application/pdf,.jpg,.jpeg,.png,image/*" disabled={uploading}
+                          onChange={e => {
+                            const f = e.target.files?.[0];
+                            if (f) uploadDoc(f, key);
+                            e.target.value = "";
+                          }} />
+                      </label>
+                    ))}
+                  </div>
+                  {docs.map(doc => (
+                    <div key={doc.id} style={{
+                      display: "flex", alignItems: "center", gap: 9,
+                      padding: "8px 0", borderTop: ".5px solid var(--sep)",
+                    }}>
+                      <PdfThumbnail
+                        doc={doc}
+                        tapLabel={t("preview_btn")}
+                        width={42}
+                        height={54}
+                        onClick={() => setPreviewDoc(doc)}
+                      />
+                      <button type="button" onClick={() => setPreviewDoc(doc)}
+                        className="tg-press"
+                        style={{
+                          flex: 1, textAlign: "left", background: "none", border: "none",
+                          fontSize: 15, fontWeight: 600, color: "var(--blue)",
+                          cursor: "pointer", overflow: "hidden",
+                          textOverflow: "ellipsis", whiteSpace: "nowrap", padding: 0,
+                        }}>
+                        {t("doc_" + (doc.document_type || "other"))} — {doc.file_name}
+                      </button>
+                      <button type="button" onClick={() => setPreviewDoc(doc)} className="tg-press"
+                        aria-label={t("preview_doc")}
+                        style={{ background: "none", border: "none", color: "var(--blue)",
+                          cursor: "pointer", padding: 4, display: "flex", flexShrink: 0 }}>
+                        <Eye size={15} />
+                      </button>
+                      <button type="button" onClick={() => deleteDoc(doc)} className="tg-press"
+                        aria-label={t("remove_file")}
+                        style={{ background: "none", border: "none", color: "var(--red)",
+                          cursor: "pointer", padding: 4, display: "flex", flexShrink: 0 }}>
+                        <Trash2 size={14} />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* ── Separator ── */}
+            <div style={{ height: .5, background: "var(--sep)", marginBottom: 11 }} />
+
+            {/* ── Action buttons ── */}
+            <div className="job-actions-row" style={{ display: "flex", gap: 7, alignItems: "stretch" }}>
+              {isFuture ? (
+                <div style={{
+                  flex: 1, minWidth: 0, display: "flex", alignItems: "center", justifyContent: "center",
+                  background: "rgba(120,120,128,.07)",
+                  borderRadius: 12, padding: "11px 8px",
+                  fontSize: 15, fontWeight: 600, color: "var(--l3)",
+                  border: ".5px solid rgba(255,255,255,.40)",
+                  textAlign: "center",
+                }}>
+                  {t("opens_on", { date: formatDate(job.start_date) })}
+                </div>
+              ) : isApplied ? (
+                <a href={job.apply_link} target="_blank" rel="noopener noreferrer"
+                  className="btn btn-success-tinted tg-press job-primary-btn"
+                  style={{ flex: 1, minWidth: 0, textDecoration: "none" }}>
+                  <CheckCircle2 size={15} strokeWidth={2.5} style={{ flexShrink: 0 }} />
+                  <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                    {t("applied_open_link")}
+                  </span>
+                </a>
+              ) : (
+                <a href={job.apply_link} target="_blank" rel="noopener noreferrer"
+                  className="btn btn-filled tg-press job-primary-btn"
+                  style={{ flex: 1, minWidth: 0, textDecoration: "none" }}>
+                  <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                    {t("apply_now")}
+                  </span>
+                  <ExternalLink size={14} strokeWidth={2.5} style={{ flexShrink: 0 }} />
+                </a>
+              )}
+
+              <button type="button" onClick={handleToggle}
+                className="btn btn-gray tg-press job-secondary-btn" style={{ flexShrink: 0 }}>
+                {isApplied ? <RotateCcw size={15} /> : <Circle size={15} />}
+                <span>{isApplied ? t("undo_btn") : t("mark_btn")}</span>
+              </button>
+
+              {admin && (
+                <>
+                  <button type="button" onClick={() => onEdit?.(job)}
+                    className="btn btn-gray btn-icon tg-press">
+                    <Pencil size={15} />
+                  </button>
+                  <button type="button" onClick={() => onDelete?.(job)}
+                    className="btn btn-danger-tinted btn-icon tg-press">
+                    <Trash2 size={15} />
+                  </button>
+                </>
+              )}
+            </div>
+
+          </div>
         </div>
-      </div>
-    </article>
+      </article>
+
+      {/* ── NTA-Style Document Preview Modal ── */}
+      <DocumentPreviewModal
+        open={!!previewDoc}
+        doc={previewDoc}
+        jobName={job.job_name}
+        onClose={() => setPreviewDoc(null)}
+      />
+    </>
   );
 }
 
@@ -420,4 +541,3 @@ function DateCell({ icon, label, value, sub, subColor }) {
     </div>
   );
 }
-

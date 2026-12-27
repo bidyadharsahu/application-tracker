@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useLayoutEffect, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { Briefcase, CheckCircle2, Bell, Settings } from "lucide-react";
 import { useI18n } from "../lib/i18n";
@@ -6,11 +6,11 @@ import { useI18n } from "../lib/i18n";
 export default function TabBar({ urgentCount }) {
   const location = useLocation();
   const navigate = useNavigate();
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
   const path = location.pathname;
-
-  // Hide tab bar on admin screens
-  if (path.startsWith("/admin")) return null;
+  const navRef = useRef(null);
+  const itemRefs = useRef([]);
+  const [pillStyle, setPillStyle] = useState({ left: 0, width: 0, ready: false });
 
   const tab = new URLSearchParams(location.search).get("tab");
 
@@ -21,11 +21,59 @@ export default function TabBar({ urgentCount }) {
     { to: "/admin/login",  icon: Settings,     key: "admin",   labelKey: "nav_admin",   on: false },
   ];
 
+  const activeIdx = tabs.findIndex((item) => item.on);
+
+  useLayoutEffect(() => {
+    if (path.startsWith("/admin")) return;
+
+    const measure = () => {
+      if (activeIdx < 0) {
+        setPillStyle((prev) => (prev.ready ? { ...prev, ready: false } : prev));
+        return;
+      }
+      const activeEl = itemRefs.current[activeIdx];
+      if (!activeEl) return;
+      setPillStyle({
+        left: activeEl.offsetLeft,
+        width: activeEl.offsetWidth,
+        ready: true,
+      });
+    };
+
+    measure();
+
+    let ro = null;
+    if (typeof ResizeObserver !== "undefined" && navRef.current) {
+      ro = new ResizeObserver(measure);
+      ro.observe(navRef.current);
+    }
+    window.addEventListener("resize", measure);
+    return () => {
+      ro?.disconnect();
+      window.removeEventListener("resize", measure);
+    };
+  }, [activeIdx, lang, path]);
+
+  // Hide tab bar on admin screens
+  if (path.startsWith("/admin")) return null;
+
   return (
-    <nav className="tab-bar" role="navigation" aria-label="Main navigation">
-      {tabs.map(({ to, icon: Icon, key, labelKey, on }) => (
+    <nav ref={navRef} className="tab-bar" role="navigation" aria-label="Main navigation">
+      {/* Sliding liquid-glass capsule (mobile-only via CSS; hidden on desktop >=768px) */}
+      <span
+        aria-hidden="true"
+        className="tab-glass-pill"
+        style={{
+          transform: `translate3d(${pillStyle.left}px, 0, 0)`,
+          width: pillStyle.width ? `${pillStyle.width}px` : undefined,
+          opacity: pillStyle.ready ? 1 : 0,
+        }}
+      />
+
+      {tabs.map(({ to, icon: Icon, key, labelKey, on }, idx) => (
         <button
           key={key}
+          ref={(el) => { itemRefs.current[idx] = el; }}
           type="button"
           className={"tab-item" + (on ? " active" : "")}
           onClick={() => navigate(to)}

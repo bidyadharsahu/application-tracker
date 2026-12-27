@@ -6,12 +6,15 @@ import {
   AlertTriangle, Calendar, Languages,
 } from "lucide-react";
 import api from "../lib/api";
+import { listDocumentsForJobs } from "../lib/documents";
 import { sortJobs, daysUntil, formatDate, getLocalToday } from "../lib/utils-date";
 import JobCard from "../components/JobCard";
 import DeadlineAlert from "../components/DeadlineAlert";
 import TabBar from "../components/TabBar";
 import { useI18n } from "../lib/i18n";
 import { toast } from "sonner";
+
+const EMPTY_DOCS = [];
 
 // Returns true if the job's exam date is in the past (exam already happened)
 const isExamPast = (j, today) => {
@@ -35,6 +38,7 @@ const getStatus = (j, today) => {
 export default function Landing() {
   const { t, lang, toggleLang } = useI18n();
   const [jobs,       setJobs]       = useState([]);
+  const [docsByJob,  setDocsByJob]  = useState({});
   const [loading,    setLoading]    = useState(true);
   const [query,      setQuery]      = useState("");
   const [showSearch, setShowSearch] = useState(false);
@@ -45,10 +49,23 @@ export default function Landing() {
 
   const loadJobs = useCallback(async () => {
     setLoading(true);
-    try { setJobs(sortJobs(await api.listJobs())); }
+    try {
+      const list = sortJobs(await api.listJobs());
+      setJobs(list);
+      try {
+        const grouped = await listDocumentsForJobs(list.map(j => j.id));
+        setDocsByJob(grouped);
+      } catch (docErr) {
+        console.warn("Could not batch load job documents:", docErr);
+      }
+    }
     catch { toast.error(t("loading_failed")); }
     finally { setLoading(false); }
   }, [t]);
+
+  const handleDocsChange = useCallback((jobId, nextDocs) => {
+    setDocsByJob(prev => ({ ...prev, [jobId]: nextDocs }));
+  }, []);
 
   useEffect(() => { api.deleteExpiredUnappliedJobs?.(); loadJobs(); }, [loadJobs]);
 
@@ -327,7 +344,12 @@ export default function Landing() {
             : list.map((job, i) => (
               <div key={job.id} className="a-up"
                 style={{ animationDelay: Math.min(i * 0.03, 0.18) + "s", marginBottom:10 }}>
-                <JobCard job={job} onToggle={handleToggle} />
+                <JobCard
+                  job={job}
+                  docs={docsByJob[job.id] || EMPTY_DOCS}
+                  onDocsChange={handleDocsChange}
+                  onToggle={handleToggle}
+                />
               </div>
             ))
         }

@@ -1,5 +1,5 @@
 // Simple offline-first service worker
-const CACHE = 'job-ledger-v1';
+const CACHE = 'job-ledger-v2';
 const ASSETS = ['/', '/index.html', '/manifest.json'];
 
 self.addEventListener('install', (e) => {

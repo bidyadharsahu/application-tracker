@@ -3,14 +3,22 @@ import { useNavigate, Link } from "react-router-dom";
 import { Plus, LogOut, ArrowLeft, RefreshCw } from "lucide-react";
 import { toast } from "sonner";
 import api, { clearToken } from "../lib/api";
+import {
+  deleteJobDocument,
+  listDocumentsForJobs,
+  uploadJobDocument,
+} from "../lib/documents";
 import { sortJobs, getLocalToday } from "../lib/utils-date";
 import JobCard from "../components/JobCard";
 import JobFormModal from "../components/JobFormModal";
 import { useI18n } from "../lib/i18n";
 
+const EMPTY_DOCS = [];
+
 export default function AdminDashboard() {
   const { t, lang, toggleLang } = useI18n();
   const [jobs,       setJobs]       = useState([]);
+  const [docsByJob,  setDocsByJob]  = useState({});
   const [loading,    setLoading]    = useState(true);
   const [formOpen,   setFormOpen]   = useState(false);
   const [editingJob, setEditingJob] = useState(null);
@@ -27,7 +35,16 @@ export default function AdminDashboard() {
 
   const load = async () => {
     setLoading(true);
-    try { setJobs(sortJobs(await api.listJobs())); }
+    try {
+      const list = sortJobs(await api.listJobs());
+      setJobs(list);
+      try {
+        const grouped = await listDocumentsForJobs(list.map(j => j.id));
+        setDocsByJob(grouped);
+      } catch (docErr) {
+        console.warn("Could not load job documents:", docErr);
+      }
+    }
     catch (e) {
       if (e?.response?.status === 401) { clearToken(); nav("/admin/login"); }
       else toast.error(t("loading_failed"));
@@ -54,19 +71,60 @@ export default function AdminDashboard() {
     return l;
   }, [jobs, tab]);
 
-  const save = async (payload) => {
+  const save = async (payload, docPlan = {}) => {
+    let savedJob = null;
     try {
       if (editingJob) {
-        await api.updateJob(editingJob.id, payload);
-        toast.success(t("updated_toast"));
+        savedJob = await api.updateJob(editingJob.id, payload);
       } else {
-        await api.createJob(payload);
-        toast.success(t("job_added_toast"));
+        savedJob = await api.createJob(payload);
       }
-      setFormOpen(false); setEditingJob(null); load();
     } catch (e) {
       toast.error(e?.response?.data?.detail || t("save_failed"));
+      return;
     }
+
+    const { pendingNotificationFile, pendingExtraDocs = [], docsToDelete = [] } = docPlan;
+    let docHadError = false;
+
+    for (const oldDoc of docsToDelete) {
+      try {
+        await deleteJobDocument(oldDoc);
+      } catch (err) {
+        docHadError = true;
+        console.error("Failed to remove document:", err);
+      }
+    }
+
+    if (pendingNotificationFile) {
+      try {
+        await uploadJobDocument(savedJob.id, pendingNotificationFile, "notification");
+      } catch (err) {
+        docHadError = true;
+        console.error("Failed to upload notification PDF:", err);
+        toast.error(err?.message || t("upload_failed"));
+      }
+    }
+
+    for (const extra of pendingExtraDocs) {
+      try {
+        await uploadJobDocument(savedJob.id, extra.file, extra.type);
+      } catch (err) {
+        docHadError = true;
+        console.error("Failed to upload attachment:", err);
+        toast.error(err?.message || t("upload_failed"));
+      }
+    }
+
+    if (!docHadError) {
+      toast.success(editingJob ? t("updated_toast") : t("job_added_toast"));
+    } else if (!editingJob) {
+      toast.success(t("job_added_toast"));
+    }
+
+    setFormOpen(false);
+    setEditingJob(null);
+    load();
   };
 
   const del = async (job) => {
@@ -211,6 +269,10 @@ export default function AdminDashboard() {
                 style={{ animationDelay: Math.min(i * 0.025, 0.12) + "s", marginBottom: 10 }}>
                 <JobCard
                   job={job} admin
+                  docs={docsByJob[job.id] || EMPTY_DOCS}
+                  onDocsChange={(jobId, nextDocs) =>
+                    setDocsByJob(prev => ({ ...prev, [jobId]: nextDocs }))
+                  }
                   onEdit={j => { setEditingJob(j); setFormOpen(true); }}
                   onDelete={del}
                   onToggle={toggle}
@@ -226,6 +288,7 @@ export default function AdminDashboard() {
         onClose={() => { setFormOpen(false); setEditingJob(null); }}
         onSave={save}
         initial={editingJob}
+        existingDocs={editingJob ? (docsByJob[editingJob.id] || EMPTY_DOCS) : EMPTY_DOCS}
         prefill={null}
       />
     </div>

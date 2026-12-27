@@ -21,7 +21,7 @@ export default function PWAInstallBanner() {
       /* was bottom: calc(var(--tabbar-h) + 8px) — same safe-area undercount bug as the
          scroll-padding fix, so the banner could sit partly behind the tab bar on
          devices with a home indicator. Now correctly adds --sab too. */
-      position: "fixed", bottom: "calc(var(--tabbar-h) + var(--sab) + 8px)", left: 16, right: 16, zIndex: 90,
+      position: "fixed", bottom: "calc(var(--tab) + var(--sab) + 28px)", left: 16, right: 16, zIndex: 90,
       background: "rgba(255,255,255,0.96)", backdropFilter: "blur(20px)",
       borderRadius: 18, padding: "14px 16px", display: "flex", alignItems: "center", gap: 12,
       boxShadow: "0 8px 28px rgba(0,0,0,.16)", animation: "slideUp .3s var(--ease-out-soft) both",
