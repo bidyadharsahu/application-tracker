@@ -268,31 +268,8 @@ export default function JobCard({
                   {dateCellsBlock}
 
                   {!isApplied && job.last_date && (
-                    <div style={{ marginBottom: 6 }}>
-                      <Countdown targetDate={job.last_date} targetTime={job.last_time} />
-                    </div>
+                    <Countdown targetDate={job.last_date} targetTime={job.last_time} />
                   )}
-
-                  <button
-                    type="button"
-                    onClick={() => setPreviewDoc(featuredDoc)}
-                    className="tg-press"
-                    data-testid={`job-doc-pill-${job.id}`}
-                    style={{
-                      display: "inline-flex", alignItems: "center", gap: 5,
-                      maxWidth: "100%",
-                      background: "rgba(0, 122, 255, 0.09)",
-                      border: ".5px solid rgba(0, 122, 255, 0.22)",
-                      borderRadius: 99, padding: "4px 10px",
-                      fontSize: 13, fontWeight: 700, color: "var(--blue)",
-                      cursor: "pointer",
-                    }}
-                  >
-                    <Eye size={12} style={{ flexShrink: 0 }} />
-                    <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                      {featuredDoc.file_name}
-                    </span>
-                  </button>
                 </div>
 
                 {/* Right-side GetMaterial live Page-1 PDF preview card */}
